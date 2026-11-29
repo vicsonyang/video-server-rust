@@ -2,6 +2,8 @@
 
 本版最初是把一份 1000 行的 Python 单文件 HTTP 视频服务重写为 Rust，因此下表以「原 Python 版的行为」为基准逐项核对实现位置与验证方式。用例编号对应 `tests/http_semantics.py`（61 项断言）与 `tests/diff_python_rust.py`（27 例逐请求对比），实测结果见 `TEST_RESULTS.md`。
 
+> **定位**：方便、快捷、性能优先。账号体系、HTTPS、默认限流这些安全项是**主动砍掉**的，只适合家里或单人局域网使用。可选的 `--token` / `--strict-host` / `--max-concurrency` 是「有比没有好」，不是「可以放到公网」。
+
 ## 一、HTTP 协议层
 
 | # | 行为 | 实现位置 | 验证方式 | 结论 |
