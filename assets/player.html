@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>视频播放器</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;color:#fff;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif}
+#stage{position:fixed;inset:0;background:#000;touch-action:none;user-select:none;-webkit-user-select:none}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:block}
+
+/* 顶部: 返回 + 文件名 */
+#topbar{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;
+  padding:calc(env(safe-area-inset-top,0px) + 8px) 12px 12px;
+  background:linear-gradient(to bottom,rgba(0,0,0,.75),rgba(0,0,0,0));
+  font-size:14px;opacity:0;pointer-events:none;transition:opacity .25s}
+#topbar.show{opacity:1;pointer-events:auto}
+.btn{flex:0 0 auto;width:36px;height:36px;border:none;border-radius:9px;background:transparent;
+  color:#fff;font-size:16px;cursor:pointer;display:flex;align-items:center;justify-content:center}
+.btn:active{background:rgba(255,255,255,.18)}
+#fname{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;opacity:.92;font-size:14px}
+#rate{width:auto;padding:0 9px;font-size:13px}
+#hold{width:auto;padding:0 9px;font-size:13px}
+#holdPanel{position:absolute;top:calc(env(safe-area-inset-top,0px) + 50px);right:12px;display:none;
+  background:rgba(18,18,18,.96);border:1px solid rgba(255,255,255,.16);border-radius:12px;
+  padding:14px 16px;width:238px;font-size:13px;line-height:1.6;z-index:10}
+#holdPanel.show{display:block}
+#holdPanel b{color:#ffb84d}
+#holdPanel input[type=range]{width:100%;margin:9px 0 5px;accent-color:#ff4d4f}
+#holdPanel .dim{opacity:.6;font-size:12px}
+.step{width:auto;padding:0 7px;font-size:12px}
+#holdBadge{position:absolute;left:50%;top:13%;transform:translateX(-50%);display:none;
+  background:rgba(0,0,0,.65);border:1px solid rgba(255,255,255,.16);border-radius:999px;
+  padding:7px 16px;font-size:14px;font-weight:600;color:#ffb84d;pointer-events:none;z-index:8}
+#holdBadge.show{display:block}
+
+/* 续播提示: 只在这一页刚打开、且上次看到一半时出现, 9 秒后自动消失 */
+/* top 要避开顶栏(8px 内边距 + 36px 按钮 + 12px 下边距 = 56px), 留 8px 呼吸 */
+#resume{position:absolute;left:50%;top:calc(env(safe-area-inset-top,0px) + 64px);
+  transform:translateX(-50%);display:none;align-items:center;gap:10px;
+  background:rgba(0,0,0,.74);border:1px solid rgba(255,255,255,.18);border-radius:12px;
+  padding:8px 10px 8px 14px;font-size:13px;color:#fff;z-index:9;max-width:92%;
+  white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.5)}
+#resume.show{display:flex}
+#resume b{color:#ffb84d;font-variant-numeric:tabular-nums;font-weight:600}
+#resumeFrom{border:none;border-radius:8px;background:rgba(255,255,255,.17);color:#fff;
+  font-size:12.5px;padding:6px 11px;cursor:pointer;flex:0 0 auto}
+#resumeFrom:active{background:rgba(255,255,255,.32)}
+
+/* 底部控制条 */
+#bottombar{position:absolute;left:0;right:0;bottom:0;
+  padding:36px 12px calc(env(safe-area-inset-bottom,0px) + 8px);
+  background:linear-gradient(to top,rgba(0,0,0,.82),rgba(0,0,0,0));
+  opacity:0;pointer-events:none;transition:opacity .25s}
+#bottombar.show{opacity:1;pointer-events:auto}
+.row{display:flex;align-items:center;gap:8px}
+#play{font-size:20px}
+.t{flex:0 0 auto;font-size:12.5px;font-variant-numeric:tabular-nums;opacity:.95}
+
+/* 进度条: 可见 4px, 触摸区 34px */
+#bar{flex:1 1 auto;height:34px;display:flex;align-items:center;cursor:pointer;touch-action:none}
+#track{position:relative;width:100%;height:4px;border-radius:2px;background:rgba(255,255,255,.28);transition:height .15s}
+#bar.active #track{height:6px}
+#buffered{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:2px;background:rgba(255,255,255,.35)}
+#played{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:2px;background:#ff4d4f}
+#thumb{position:absolute;top:50%;left:0;width:13px;height:13px;border-radius:50%;background:#fff;
+  transform:translate(-50%,-50%);box-shadow:0 1px 4px rgba(0,0,0,.6);transition:transform .15s}
+#bar.active #thumb{transform:translate(-50%,-50%) scale(1.35)}
+
+/* 加载圈 / 错误 / 提示 */
+#spin{position:absolute;left:50%;top:50%;width:42px;height:42px;margin:-21px 0 0 -21px;display:none;
+  border:3px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;
+  animation:sp .8s linear infinite}
+#spin.show{display:block}
+@keyframes sp{to{transform:rotate(360deg)}}
+#err{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;
+  background:rgba(0,0,0,.9);border-radius:12px;padding:18px 20px;text-align:center;font-size:14px;
+  line-height:1.7;max-width:min(88%,600px);max-height:84%;overflow:auto}
+#err.show{display:block}
+#err a{color:#5aa9ff}
+#errTitle{font-size:15px;margin-bottom:10px}
+#errInfo{margin:0 0 12px;padding:10px;border-radius:8px;background:rgba(255,255,255,.07);
+  text-align:left;font-size:12px;line-height:1.65;white-space:pre-wrap;word-break:break-all;
+  font-family:ui-monospace,Consolas,Menlo,monospace;user-select:text;-webkit-user-select:text;
+  max-height:40vh;overflow:auto}
+#errBtns{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center}
+#errcopy{border:none;border-radius:8px;background:rgba(255,255,255,.14);color:#fff;
+  font-size:13px;padding:8px 14px;cursor:pointer}
+#errcopy:active{background:rgba(255,255,255,.26)}
+#toast{position:absolute;left:50%;bottom:104px;transform:translateX(-50%);max-width:88%;
+  background:rgba(20,20,20,.93);border:1px solid rgba(255,255,255,.14);border-radius:10px;
+  padding:10px 14px;font-size:12.5px;line-height:1.6;opacity:0;pointer-events:none;
+  transition:opacity .4s;z-index:9}
+#toast.show{opacity:1}
+#hint{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);white-space:nowrap;
+  background:rgba(0,0,0,.6);border-radius:999px;padding:7px 16px;font-size:13px;opacity:.9;
+  pointer-events:none;transition:opacity .6s}
+#hint.gone{opacity:0}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="v" playsinline webkit-playsinline preload="metadata"></video>
+
+  <div id="topbar">
+    <button id="back" class="btn" title="返回列表">&#8249;</button>
+    <div id="fname"></div>
+    <button id="hold" class="btn" title="长按快进倍速">&#9193;2x</button>
+  </div>
+
+  <div id="holdPanel">
+    <div>长按快进倍速: <b id="holdVal">2x</b> (1.5~5, 默认2)</div>
+    <input id="holdRange" type="range" min="1.5" max="5" step="0.25" value="2">
+    <div class="dim">按住画面即按此倍速快进, 松开恢复正常播放速度</div>
+  </div>
+
+  <div id="bottombar">
+    <div class="row">
+      <button id="back5" class="btn step" title="后退5秒">-5s</button>
+      <button id="play" class="btn">&#9654;</button>
+      <button id="fwd5" class="btn step" title="前进5秒">+5s</button>
+      <span id="cur" class="t">00:00</span>
+      <div id="bar"><div id="track">
+        <div id="buffered"></div><div id="played"></div><div id="thumb"></div>
+      </div></div>
+      <span id="dur" class="t">00:00</span>
+      <button id="rate" class="btn" title="倍速">1x</button>
+      <button id="fs" class="btn" title="全屏">&#9974;</button>
+    </div>
+  </div>
+
+  <div id="spin"></div>
+  <div id="err">
+    <div id="errTitle">当前浏览器无法播放这个格式</div>
+    <pre id="errInfo"></pre>
+    <div id="errBtns">
+      <a id="errlink" href="#">用系统方式打开 / 下载</a>
+      <button id="errcopy">复制诊断信息</button>
+    </div>
+  </div>
+  <div id="toast"></div>
+  <div id="holdBadge">快进 2x</div>
+  <div id="resume">
+    <span>上次看到 <b id="resumeTime">00:00</b></span>
+    <button id="resumeFrom">从头开始</button>
+  </div>
+  <div id="hint">长按画面 = 快进(倍速右上角可调) · 播放键两侧 = ±5秒</div>
+</div>
+
+<script>
+(function(){
+'use strict';
+var v=document.getElementById('v'), stage=document.getElementById('stage');
+var bottom=document.getElementById('bottombar'), top=document.getElementById('topbar');
+var bar=document.getElementById('bar'), track=document.getElementById('track');
+var played=document.getElementById('played'), buffered=document.getElementById('buffered');
+var curEl=document.getElementById('cur'), durEl=document.getElementById('dur');
+var playBtn=document.getElementById('play');
+var rateBtn=document.getElementById('rate'), fsBtn=document.getElementById('fs');
+var spin=document.getElementById('spin'), errBox=document.getElementById('err');
+var errInfo=document.getElementById('errInfo'), errCopy=document.getElementById('errcopy');
+var toast=document.getElementById('toast'), toastT=0, audioChecked=false, lastErrCode=null;
+var fname=document.getElementById('fname'), hint=document.getElementById('hint');
+
+var RAW=location.pathname+'?raw=1';
+var NAME='';
+try{ NAME=decodeURIComponent(location.pathname.split('/').pop()); }catch(e){ NAME=location.pathname.split('/').pop(); }
+document.title=NAME||'视频'; fname.textContent=NAME; fname.title=NAME;
+v.src=RAW;
+document.getElementById('errlink').href=RAW;
+
+function pad(n){ return (n<10?'0':'')+n; }
+function fmt(t){ if(!isFinite(t)||t<0)t=0; var h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=Math.floor(t%60);
+  return (h>0?pad(h)+':':'')+pad(m)+':'+pad(s); }
+function render(){
+  var d=v.duration||0, c=v.currentTime||0, p=d?(c/d*100):0;
+  played.style.width=p+'%'; document.getElementById('thumb').style.left=p+'%';
+  curEl.textContent=fmt(c); durEl.textContent=fmt(d);
+}
+function renderBuffered(){
+  var d=v.duration||0; if(!d){buffered.style.width='0%';return;}
+  var b=v.buffered, end=0;
+  for(var i=0;i<b.length;i++){ if(b.start(i)<=v.currentTime+0.1 && b.end(i)>=v.currentTime) end=b.end(i); }
+  if(!end && b.length) end=b.end(b.length-1);
+  buffered.style.width=(end/d*100)+'%';
+}
+
+/* ---------- 控制条显隐 ---------- */
+var hideT=0;
+function showUI(){
+  bottom.classList.add('show'); top.classList.add('show');
+  clearTimeout(hideT);
+  if(!v.paused && !v.ended) hideT=setTimeout(hideUI, 2800);
+}
+function hideUI(){ if(v.paused||v.ended) return; bottom.classList.remove('show'); top.classList.remove('show'); }
+
+/* ---------- 播放 / 暂停 ---------- */
+function toggle(){ if(v.paused||v.ended){ v.play().catch(function(){}); } else v.pause(); }
+playBtn.onclick=function(e){ e.stopPropagation(); toggle(); showUI(); };
+v.addEventListener('play',  function(){ playBtn.innerHTML='&#10074;&#10074;'; showUI(); });
+v.addEventListener('pause', function(){ playBtn.innerHTML='&#9654;'; showUI(); clearTimeout(hideT); });
+
+/* ±5 秒按钮 */
+document.getElementById('back5').onclick=function(e){ e.stopPropagation(); seekBy(-5); showUI(); };
+document.getElementById('fwd5').onclick=function(e){ e.stopPropagation(); seekBy(5); showUI(); };
+
+function seekBy(sec){
+  var d=v.duration||0, t=(v.currentTime||0)+sec;
+  if(t<0)t=0; if(d&&t>d)t=d;
+  try{ v.currentTime=t; }catch(e){}
+  render();
+}
+
+/* ---------- 核心: 按住画面 = 长按快进 ---------- */
+/* 长按快进倍速: 存 localStorage 记住选择 */
+var HOLD=(function(){
+  var x=parseFloat(localStorage.getItem('holdRate'));
+  return (isFinite(x)&&x>=1.5&&x<=5)?x:2;
+})();
+var holding=false;
+var holdBadge=document.getElementById('holdBadge');
+function startHold(){
+  holdBadge.textContent='快进 '+HOLD+'x';
+  holdBadge.classList.add('show');
+  try{ v.playbackRate=HOLD; }catch(err){}
+  if(v.paused) v.play().catch(function(){});
+}
+function endHold(){
+  if(!holding) return;
+  holding=false;
+  holdBadge.classList.remove('show');
+  try{ v.playbackRate=RATES[ri]; }catch(err){}
+}
+stage.addEventListener('pointerdown', function(e){
+  var t=e.target;
+  if(t && t.closest && (t.closest('#bottombar')||t.closest('#topbar')||t.closest('#holdPanel')||t.closest('#err')||t.closest('#resume'))) return; /* 控制条/诊断框/续播提示自己处理 */
+  holdPanel.classList.remove('show');
+  holding=true;
+  try{ stage.setPointerCapture(e.pointerId); }catch(err){}
+  startHold();
+  showUI();
+});
+stage.addEventListener('pointermove', function(e){ if(!holding) showUI(); });
+stage.addEventListener('pointerup', endHold);
+stage.addEventListener('pointercancel', endHold);
+
+/* ---------- 进度条点击 / 拖动 ---------- */
+var scrub=null;
+function barSeek(clientX){
+  var d=v.duration||0; if(!d) return;
+  var r=track.getBoundingClientRect();
+  var p=(clientX-r.left)/r.width; if(p<0)p=0; if(p>1)p=1;
+  try{ v.currentTime=p*d; }catch(e){}
+  render();
+}
+bar.addEventListener('pointerdown', function(e){
+  e.stopPropagation();
+  scrub={id:e.pointerId};
+  try{ bar.setPointerCapture(e.pointerId); }catch(err){}
+  bar.classList.add('active');
+  barSeek(e.clientX);
+  showUI();
+});
+bar.addEventListener('pointermove', function(e){
+  if(!scrub||e.pointerId!==scrub.id) return;
+  barSeek(e.clientX);
+});
+function endScrub(e){
+  if(!scrub) return;
+  if(e && e.pointerId!==scrub.id) return;
+  scrub=null; bar.classList.remove('active');
+}
+bar.addEventListener('pointerup', endScrub);
+bar.addEventListener('pointercancel', endScrub);
+
+/* ---------- 倍速 / 全屏 ---------- */
+var RATES=[1,1.25,1.5,2,0.75], ri=0;
+rateBtn.onclick=function(e){
+  e.stopPropagation(); ri=(ri+1)%RATES.length;
+  v.playbackRate=RATES[ri];
+  rateBtn.textContent=RATES[ri]+'x';
+  showUI();
+};
+/* ---------- 长按快进倍速调节 ---------- */
+var holdBtn=document.getElementById('hold');
+var holdPanel=document.getElementById('holdPanel');
+var holdRange=document.getElementById('holdRange'), holdVal=document.getElementById('holdVal');
+function holdLabel(){ holdBtn.innerHTML='&#9193;'+HOLD+'x'; holdVal.textContent=HOLD+'x'; holdRange.value=HOLD; }
+holdBtn.onclick=function(e){
+  e.stopPropagation();
+  holdPanel.classList.toggle('show');
+  showUI();
+};
+holdRange.addEventListener('pointerdown', function(e){ e.stopPropagation(); });
+holdRange.addEventListener('input', function(){
+  var x=parseFloat(this.value);
+  if(!isFinite(x)) return;
+  HOLD=Math.min(5,Math.max(1.5,x));
+  try{ localStorage.setItem('holdRate',String(HOLD)); }catch(err){}
+  holdLabel();
+  if(holding) startHold(); /* 长按中调节立即生效 */
+});
+holdLabel();
+
+function fs(){
+  var d=document, el=document.documentElement;
+  if(d.fullscreenElement||d.webkitFullscreenElement){
+    (d.exitFullscreen||d.webkitExitFullscreen||function(){}).call(d);
+  } else if(el.requestFullscreen||el.webkitRequestFullscreen){
+    (el.requestFullscreen||el.webkitRequestFullscreen).call(el);
+  } else if(v.webkitEnterFullscreen){ v.webkitEnterFullscreen(); }
+}
+fsBtn.onclick=function(e){ e.stopPropagation(); fs(); showUI(); };
+document.getElementById('back').onclick=function(e){
+  e.stopPropagation();
+  if(history.length>1) history.back(); else location.href='/';
+};
+
+/* ---------- 键盘(电脑上用) ---------- */
+document.addEventListener('keydown', function(e){
+  switch(e.key){
+    case ' ': case 'k': e.preventDefault(); toggle(); break;
+    case 'ArrowLeft':  e.preventDefault(); seekBy(-5); break;
+    case 'ArrowRight': e.preventDefault(); seekBy(5); break;
+    case 'ArrowUp':    e.preventDefault(); v.volume=Math.min(1,v.volume+0.1); break;
+    case 'ArrowDown':  e.preventDefault(); v.volume=Math.max(0,v.volume-0.1); break;
+    case 'f': fs(); break;
+  }
+  showUI();
+});
+document.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+
+/* ---------- 记住看到哪儿(本机本浏览器) ---------- */
+/* 只存一个秒数, 按文件名区分; 换手机/清缓存就没了, 这是本地记忆不是云端同步 */
+var PROG_KEY='blProg:'+NAME;
+var resumeEl=document.getElementById('resume'), resumeTime=document.getElementById('resumeTime');
+var resumeBtn=document.getElementById('resumeFrom');
+var savedT=null, resumeHideT=0, lastSaveT=0;
+
+function readProg(){
+  try{
+    var raw=localStorage.getItem(PROG_KEY);
+    if(!raw) return null;
+    var o=JSON.parse(raw);
+    if(!o||typeof o.t!=='number'||!isFinite(o.t)) return null;
+    if(typeof o.d==='number'&&isFinite(o.d)&&o.d>0&&isFinite(v.duration)&&Math.abs(o.d-v.duration)>2) return null;
+    return o.t;
+  }catch(e){ return null; }
+}
+function writeProg(t){
+  try{ localStorage.setItem(PROG_KEY, JSON.stringify({t:Math.floor(t), d:Math.round(v.duration||0)})); }catch(e){}
+}
+function clearProg(){
+  try{ localStorage.removeItem(PROG_KEY); }catch(e){}
+}
+function hideResume(){
+  clearTimeout(resumeHideT);
+  resumeEl.classList.remove('show');
+}
+function saveNow(){
+  var d=v.duration||0, t=v.currentTime||0;
+  if(!isFinite(d)||d<=0||!isFinite(t)) return;
+  if(t<10) return;                    /* 刚开头不值得记 */
+  if(t>d-30){ clearProg(); return; }  /* 看完了, 下次从头开始 */
+  writeProg(t);
+}
+
+/* 恢复: 只在元数据就绪后做一次, 且要求看到 10 秒以后、离结尾还有 30 秒以上 */
+v.addEventListener('loadedmetadata', function(){
+  var d=v.duration||0;
+  savedT=readProg();
+  if(savedT==null||!isFinite(d)||d<=0) return;
+  if(savedT<10||savedT>d-30){ if(savedT>d-30) clearProg(); return; }
+  try{ v.currentTime=savedT; }catch(e){ return; }
+  resumeTime.textContent=fmt(savedT);
+  resumeEl.classList.add('show');
+  clearTimeout(resumeHideT);
+  resumeHideT=setTimeout(hideResume, 9000);
+});
+resumeBtn.onclick=function(e){
+  e.stopPropagation();
+  try{ v.currentTime=0; }catch(err){}
+  clearProg(); hideResume(); render();
+};
+/* 每 5 秒落一次盘, 外加暂停/切后台/关页面时各存一次 */
+v.addEventListener('timeupdate', function(){
+  var now=Date.now();
+  if(now-lastSaveT>=5000){ lastSaveT=now; saveNow(); }
+});
+v.addEventListener('pause', saveNow);
+document.addEventListener('visibilitychange', function(){ if(document.hidden) saveNow(); });
+window.addEventListener('pagehide', saveNow);
+
+/* ---------- 状态事件 ---------- */
+v.addEventListener('loadedmetadata', function(){ durEl.textContent=fmt(v.duration); render(); });
+v.addEventListener('timeupdate', render);
+v.addEventListener('progress', renderBuffered);
+v.addEventListener('durationchange', render);
+v.addEventListener('waiting', function(){ spin.classList.add('show'); });
+v.addEventListener('playing', function(){ spin.classList.remove('show'); });
+v.addEventListener('canplay', function(){ spin.classList.remove('show'); });
+/* ---------- 播放失败诊断: 服务器探测 + 浏览器错误码 + 编码自查 ---------- */
+var probeText='服务器: 探测中…';
+function showToast(msg, ms){
+  toast.textContent=msg; toast.classList.add('show');
+  clearTimeout(toastT);
+  toastT=setTimeout(function(){ toast.classList.remove('show'); }, ms||15000);
+}
+function probeServer(){
+  try{
+    fetch(RAW,{method:'HEAD',cache:'no-store'}).then(function(r){
+      var h=r.headers;
+      probeText='服务器: HTTP '+r.status+' · Content-Type='+(h.get('content-type')||'(无)')
+        +' · Content-Length='+(h.get('content-length')||'(无)')
+        +' · Accept-Ranges='+(h.get('accept-ranges')||'(无)');
+      if(errBox.classList.contains('show')) errInfo.textContent=diag();
+    }).catch(function(e){
+      probeText='服务器: 探测失败 ('+((e&&e.message)?e.message:e)+')';
+      if(errBox.classList.contains('show')) errInfo.textContent=diag();
+    });
+  }catch(e){ probeText='服务器: 探测失败'; }
+}
+function compatHints(){
+  var out=[], ext=(NAME.indexOf('.')>=0 ? NAME.split('.').pop().toLowerCase() : '');
+  var t=document.createElement('video');
+  out.push('浏览器自查: mkv='+(t.canPlayType('video/x-matroska')||'不支持')
+    +' · hevc='+(t.canPlayType('video/mp4; codecs="hvc1.1.6.L120.90"')||'不支持')
+    +' · ac3='+(t.canPlayType('audio/mp4; codecs="ac-3"')||'不支持')
+    +' · dts='+(t.canPlayType('audio/mp4; codecs="dtsc"')||'不支持'));
+  if(ext==='mkv') out.push('MKV 容器新浏览器已能原生播放; 放不了多半是内部编码不支持 (HEVC 10bit 视频 / DTS、TrueHD、AC-3 音轨)');
+  if(ext==='avi'||ext==='rmvb'||ext==='wmv'||ext==='flv'||ext==='m2ts') out.push('这个容器 ('+ext+') 浏览器基本都不支持, 需要先转成 mp4/mkv');
+  return out;
+}
+var ERRMSG={1:'MEDIA_ERR_ABORTED 加载被中止',2:'MEDIA_ERR_NETWORK 网络或服务器出错',
+            3:'MEDIA_ERR_DECODE 解码失败',4:'MEDIA_ERR_SRC_NOT_SUPPORTED 格式或编码不支持'};
+function diag(){
+  var L=[];
+  L.push('文件: '+NAME);
+  L.push('地址: '+location.href);
+  L.push('时间: '+new Date().toLocaleString());
+  L.push('浏览器: '+navigator.userAgent);
+  L.push('页面环境: '+(window.isSecureContext?'安全上下文(HTTPS/本机)':'非安全上下文(局域网 HTTP)'));
+  L.push('错误码: '+(lastErrCode==null?'无(未触发 error 事件)':lastErrCode+' · '+(ERRMSG[lastErrCode]||'未知')));
+  if(v.error&&v.error.message) L.push('错误详情: '+v.error.message);
+  L.push('状态: networkState='+v.networkState+' (1空闲/2下载中/3无数据源) · readyState='+v.readyState);
+  L.push('媒体: 时长='+(isFinite(v.duration)?v.duration.toFixed(1)+'秒':'未知')
+    +' · 分辨率='+(v.videoWidth||'?')+'x'+(v.videoHeight||'?')
+    +' · 已解码音频字节='+(typeof v.webkitAudioDecodedByteCount==='number'?v.webkitAudioDecodedByteCount:'n/a'));
+  L.push(probeText);
+  compatHints().forEach(function(s){ L.push('· '+s); });
+  L.push('排查建议: 若是编码不支持, 转封装只转音轨即可, 例如');
+  L.push('  ffmpeg -i "输入.mkv" -c:v copy -c:a aac -b:a 256k "输出.mp4"');
+  return L.join(String.fromCharCode(10));
+}
+errCopy.onclick=function(e){
+  e.stopPropagation();
+  var txt=errInfo.textContent||'', done=function(){
+    errCopy.textContent='已复制';
+    setTimeout(function(){ errCopy.textContent='复制诊断信息'; },1600);
+  };
+  var fallback=function(){
+    try{
+      var ta=document.createElement('textarea');
+      ta.value=txt; ta.style.position='fixed'; ta.style.left='-9999px';
+      document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); document.body.removeChild(ta); done();
+    }catch(err){ errCopy.textContent='长按上面的文字手动复制'; }
+  };
+  // 剪贴板 API 在文档失焦等情况下可能既不成功也不失败(promise 一直挂起),
+  // 加一个超时兜底, 保证按钮永远有反应。
+  var settled=false;
+  var guard=setTimeout(function(){ if(!settled){ settled=true; fallback(); } },1200);
+  var okCall=function(){ settled=true; clearTimeout(guard); done(); };
+  var badCall=function(){ if(!settled){ settled=true; clearTimeout(guard); fallback(); } };
+  if(navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(txt).then(okCall, badCall);
+  else fallback();
+};
+/* 有画面没声音: 播了 8 秒音频解码仍是 0 字节, 基本就是 DTS/TrueHD/AC-3 这类音轨 */
+setInterval(function(){
+  if(audioChecked||v.paused||!isFinite(v.duration)) return;
+  if(typeof v.webkitAudioDecodedByteCount!=='number'){ audioChecked=true; return; }
+  if(v.currentTime<8) return;
+  audioChecked=true;
+  if(v.webkitAudioDecodedByteCount===0){
+    showToast('已播放 '+Math.round(v.currentTime)+' 秒但音频解码为 0 字节: 这个文件的音轨(常见 DTS/TrueHD/AC-3)浏览器可能不支持, 会出现"有画面没声音"。转成 AAC 音轨即可: ffmpeg -i 输入.mkv -c:v copy -c:a aac -b:a 256k 输出.mp4');
+  }
+},4000);
+
+v.addEventListener('error', function(){
+  spin.classList.remove('show');
+  lastErrCode=(v.error?v.error.code:null);
+  probeText='服务器: 探测中…';
+  probeServer();
+  errInfo.textContent=diag();
+  errBox.classList.add('show');
+  showUI();
+});
+render(); showUI();
+setTimeout(function(){ hint.classList.add('gone'); }, 4500);
+v.play().catch(function(){});
+})();
+</script>
+</body>
+</html>

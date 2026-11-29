@@ -1,0 +1,29 @@
+# ---------- 构建产物 ----------
+/target/
+Cargo.lock.bak
+
+# ---------- 测试生成的素材（由 tests/make_fixtures.py 生成，不入库） ----------
+/fixtures/
+/secret_outside.txt
+
+# ---------- 本地临时文件与日志 ----------
+.tmp/
+.workbuddy/
+*.log
+*.err
+*.out
+*.pid
+r_root.hdr
+r_root.html
+evidence.txt
+v.log
+video-server.log
+
+# ---------- 本机一次性排障脚本（与这台机器的防火墙状态绑定） ----------
+/fix_firewall_block.cmd
+/fix_firewall_block.ps1
+
+# ---------- 一次性测试输出 ----------
+shutdown_res.txt
+shutdown_result.txt
+soak.stdout
