@@ -27,3 +27,6 @@ video-server.log
 shutdown_res.txt
 shutdown_result.txt
 soak.stdout
+
+# ---------- 本机备份（Python 原版归档，不入库） ----------
+/.archive/
